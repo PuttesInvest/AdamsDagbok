@@ -567,7 +567,7 @@ body.pdfOppen { overflow: hidden; }
       <input type="file" id="backupFil" accept=".json,application/json" class="dold">
       <p class="tips" id="lagringsInfo"></p>
       <p class="tips" id="senasteKopiaInfo"></p>
-      <p class="tips" style="margin-top:10px">Adams dagbok version 1.2</p>
+      <p class="tips" style="margin-top:10px">Adams dagbok version 1.3</p>
     </div>
   </section>
 </main>
@@ -889,12 +889,33 @@ function timAnnat(v) { return /[a-zåäö]/i.test(String(v ?? "").replace(/\bca\
 function timBas(v) { v = String(v ?? "").trim(); return !v ? "–" : /h$|tim/i.test(v) || timAnnat(v) ? v : v + " h"; }
 function timText(v) { v = String(v ?? "").trim(); return !v ? "–" : timAnnat(v) ? v : timBas(v) + " per person"; }
 function timSumma(lista) { return summaAntal(lista.filter(v => String(v ?? "").trim() && !timAnnat(v)).map(tolkaAntal)); }
+// 1.3: veckans timmar per person när någon dag har olika timmar per person.
+// Räknas från arbete/ÄTA (samma som översikten). null = alla dagar är vanliga tal -> gamla summan.
+function timVeckaText(lista) {
+  const vals = lista.filter(Boolean).map(d => d.dagTimmar).filter(v => String(v ?? "").trim());
+  if (!vals.some(timAnnat)) return null;
+  const per = {}, ca = {}, ids = [];
+  lista.filter(Boolean).forEach(d => (inst.personer || []).filter(p => p.arbetar !== false).forEach(p => {
+    const x = personDag(d, p.id); if (!x) return;
+    if (!(p.id in per)) { per[p.id] = 0; ids.push(p.id); }
+    per[p.id] += x.tim; if (x.ca) ca[p.id] = true;
+  }));
+  if (!ids.length) return null;
+  const pm = personMap(inst), namn = id => pm[id] ? pm[id].namn : "?";
+  const f = id => (ca[id] ? "ca " : "") + fmtTal(per[id]) + " h";
+  const antal = {}; ids.forEach(id => antal[per[id]] = (antal[per[id]] || 0) + 1);
+  const vanl = Number(Object.keys(antal).sort((x, y) => antal[y] - antal[x])[0]);
+  if (antal[vanl] === ids.length) return (ids.some(id => ca[id]) ? "ca " : "") + fmtTal(vanl) + " h per person";
+  if (ids.length >= 3 && antal[vanl] >= 2 && antal[vanl] > ids.length / 2)
+    return (ids.some(id => per[id] === vanl && ca[id]) ? "ca " : "") + fmtTal(vanl) + " h per person, " + ids.filter(id => per[id] !== vanl).map(id => namn(id) + " " + f(id)).join(", ");
+  return ids.map(id => namn(id) + " " + f(id)).join(", ");
+}
 function timmarBlock(dagar) {
   const med = dagar.filter(d => String(d.dagTimmar ?? "").trim());
   if (!med.length) return null;
   const rows = med.map(d => [stor(VECKODAGAR[tillDatum(d.datum).getDay()]), timBas(d.dagTimmar)]);
-  const sum = timSumma(med.map(d => d.dagTimmar));
-  return { k: "table", head: ["", "Timmar per person"], rows, foot: ["Totalt", sum === "–" ? "–" : sum + " h"], enkel: true };
+  const sum = timSumma(med.map(d => d.dagTimmar)), vt = timVeckaText(med);
+  return { k: "table", head: ["", "Timmar per person"], rows, foot: ["Totalt", vt || (sum === "–" ? "–" : sum + " h")], enkel: true };
 }
 
 // Vad som transporterats och tillägg per dag
@@ -1057,7 +1078,7 @@ function blockTillText(B) {
         if (b.enkel) {
           ut.push("", b.head[1]);
           b.rows.forEach(r => ut.push("  " + r[0] + ": " + r[1]));
-          if (b.foot) ut.push("  TOTALT: " + b.foot[1] + (b.foot[1] !== "–" ? " per person" : ""));
+          if (b.foot) ut.push("  TOTALT: " + b.foot[1] + (b.foot[1] !== "–" && !/per person|[a-zåäö]{3,}/i.test(b.foot[1].replace(/\bca\b/, "")) ? " per person" : ""));
           break;
         }
         const ataKol = b.head.findIndex(h => /ÄTA/.test(h));
@@ -1975,7 +1996,8 @@ function ritaVecka() {
   const sum = timSumma(veckansDagar(aktuell).map(iso => dagar[iso] && dagar[iso].dagTimmar));
   const s = document.createElement("div"); s.className = "veckoRad vSumma";
   const a = document.createElement("span"); a.textContent = "Totalt veckan";
-  const b = document.createElement("span"); b.className = "vTim"; b.textContent = sum === "–" ? "–" : sum + " h per person";
+  const vt = timVeckaText(veckansDagar(aktuell).map(iso => dagar[iso]));
+  const b = document.createElement("span"); b.className = "vTim"; b.textContent = vt || (sum === "–" ? "–" : sum + " h per person");
   s.append(a, b); box.appendChild(s);
 }
 

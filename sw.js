@@ -1,5 +1,5 @@
 // Gör att appen startar även utan täckning (sidan och verktygen sparas i telefonen).
-const CACHE = "adams-dagbok-v3";   // 1.2: höjs vid varje uppdatering
+const CACHE = "adams-dagbok-v4";   // 1.3: höjs vid varje uppdatering
 const FILER = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILER)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
