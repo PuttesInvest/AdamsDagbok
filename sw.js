@@ -1,5 +1,5 @@
 // Gör att appen startar även utan täckning (sidan och verktygen sparas i telefonen).
-const CACHE = "adams-dagbok-v4";   // 1.3: höjs vid varje uppdatering
+const CACHE = "adams-dagbok-v5";   // 1.3b: höjs vid varje uppdatering
 const FILER = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILER)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
@@ -15,7 +15,7 @@ self.addEventListener("fetch", e => {
     // Sidan: försök hämta senaste versionen, annars den sparade
     // 1.1: spara bara lyckade svar – en felsida (t.ex. GitHubs "enhörning") får aldrig fastna i telefonen
     const sparad = () => caches.match(e.request).then(r => r || caches.match("index.html"));
-    e.respondWith(fetch(e.request).then(r => {
+    e.respondWith(fetch(e.request, { cache: "no-cache" }).then(r => {   // 1.3b: fråga alltid servern om ny version (GitHub sparar annars sidan i 10 min)
       if (!r.ok) return sparad().then(k => k || r);
       const k = r.clone(); caches.open(CACHE).then(c => c.put(e.request, k)); return r;
     }).catch(sparad));
