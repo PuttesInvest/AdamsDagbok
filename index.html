@@ -232,6 +232,13 @@ body.pdfOppen { overflow: hidden; }
     .dagHoger { position:sticky; top:12px; max-height:calc(100vh - 24px); overflow:auto; }
     #vy-rapport:not(.dold), #vy-inst:not(.dold), #vy-projekt:not(.dold) { max-width:760px; margin:0 auto; }
   }
+.timPer { margin: 6px 0 2px; }
+.timPerLista { margin-top: 4px; }
+.timPerRad { display: grid; grid-template-columns: 1fr 150px; gap: 4px 10px; align-items: center; margin: 4px 0; }
+.timPerRad input { margin: 0; }
+.timPerRad input.fel { border-color: var(--rod); }
+.timPerFel { grid-column: 1 / -1; color: var(--rod); }
+.timPerFel:empty { display: none; }
 </style>
 </head>
 <body>
@@ -560,7 +567,7 @@ body.pdfOppen { overflow: hidden; }
       <input type="file" id="backupFil" accept=".json,application/json" class="dold">
       <p class="tips" id="lagringsInfo"></p>
       <p class="tips" id="senasteKopiaInfo"></p>
-      <p class="tips" style="margin-top:10px">Adams dagbok version 1.1</p>
+      <p class="tips" style="margin-top:10px">Adams dagbok version 1.2</p>
     </div>
   </section>
 </main>
@@ -687,17 +694,27 @@ function arbetare(dag, inst) { return narvarande(dag, inst).filter(p => p.arbeta
 
 // ---------- ÄTA ----------
 function ataTimmarTotalt(a) {
-  const t = Number(String(a.timmar ?? "").replace(",", "."));
-  if (!t) return 0;
-  return t * Math.max(1, (a.personer || []).length);
+  // 1.2: personer med annan tid (timPer) räknas med sin egen tid
+  const pers = a.personer || [];
+  if (!pers.length) return arbTim(a);
+  return pers.reduce((s, id) => s + arbTimFor(a, id), 0);
 }
-function ataNot(a) {
+// 1.2: de som har annan tid än övriga på posten: [[pid, timmar], ...]
+function undantagLista(a) {
+  return Object.entries(a.timPer || {}).filter(([id, v]) => (a.personer || []).includes(id) && String(v ?? "").trim() !== "" && timOk(v));
+}
+function timOk(v) { const t = Number(String(v ?? "").trim().replace(",", ".")); return isFinite(t) && t >= 0; }
+function undantagText(a, pm) {
+  return undantagLista(a).map(([id, v]) => (pm[id] ? pm[id].namn : "?") + " " + fmtTal(Number(String(v).replace(",", "."))) + " h").join(", ");
+}
+function ataNot(a, pm) {
   const t = Number(String(a.timmar ?? "").replace(",", "."));
   const delar = [];
+  const und = pm ? undantagText(a, pm) : "";
   if (t) {
     const enhet = t === 1 ? "timme" : "timmar";
-    delar.push((a.ca ? "ca " : "") + fmtTal(t) + " " + enhet + ((a.personer || []).length > 1 ? " per person" : ""));
-  }
+    delar.push((a.ca ? "ca " : "") + fmtTal(t) + " " + enhet + ((a.personer || []).length > 1 ? " per person" : "") + (und ? ", utom " + und : ""));
+  } else if (und) delar.push((a.ca ? "ca " : "") + und);
   if (a.nr && String(a.nr).trim()) delar.push("ÄTA " + String(a.nr).trim());
   return delar.length ? "(" + delar.join(", ") + ")" : "";
 }
@@ -705,7 +722,7 @@ function ataNot(a) {
 function arbTim(a) { const t = Number(String(a.timmar ?? "").replace(",", ".")); return t > 0 ? t : 0; }
 // En persons timmar på ett arbete. timPer = { pid: timmar } för den som har andra timmar än övriga.
 function arbTimFor(a, pid) {
-  if (pid && a.timPer && a.timPer[pid] != null && String(a.timPer[pid]).trim() !== "") { const t = Number(String(a.timPer[pid]).replace(",", ".")); return t > 0 ? t : 0; }
+  if (pid && a.timPer && a.timPer[pid] != null && String(a.timPer[pid]).trim() !== "" && timOk(a.timPer[pid])) { const t = Number(String(a.timPer[pid]).replace(",", ".")); return t > 0 ? t : 0; }
   return arbTim(a);
 }
 function arbTimmarTotalt(a) {
@@ -725,7 +742,7 @@ function personTimmar(dag) {
   const ut = {}, ca = {};
   const lagg = (lista, tim) => (lista || []).forEach(a => { const t = tim(a); if (!t) return; (a.personer || []).forEach(id => { ut[id] = (ut[id] || 0) + t; if (a.ca) ca[id] = true; }); });
   (dag.arbeten || []).forEach(a => (a.personer || []).forEach(id => { const t = arbTimFor(a, id); if (!t) return; ut[id] = (ut[id] || 0) + t; if (a.ca) ca[id] = true; }));
-  lagg(dag.ata, a => { const t = Number(String(a.timmar ?? "").replace(",", ".")); return t > 0 ? t : 0; });
+  (dag.ata || []).forEach(a => (a.personer || []).forEach(id => { const t = arbTimFor(a, id); if (!t) return; ut[id] = (ut[id] || 0) + t; if (a.ca) ca[id] = true; }));
   return { tim: ut, ca };
 }
 // Förslag till dagens totala timmar (per person): samma för alla -> "8", olika -> "Jesper 10 h, Adam 8 h"
@@ -737,6 +754,14 @@ function dagAutoTimmar(dag, inst) {
   const varden = [...new Set(ids.map(id => tim[id]))];
   const nagonCa = ids.some(id => ca[id]);
   if (varden.length === 1) return (nagonCa ? "ca " : "") + fmtTal(varden[0]);
+  // 1.2: vanligaste värdet först, sedan de som avviker
+  const antal = {}; ids.forEach(id => antal[tim[id]] = (antal[tim[id]] || 0) + 1);
+  const vanl = Number(Object.keys(antal).sort((x, y) => antal[y] - antal[x])[0]);
+  if (ids.length >= 3 && antal[vanl] >= 2 && antal[vanl] > ids.length / 2) {
+    const avv = ids.filter(id => tim[id] !== vanl);
+    return (ids.some(id => tim[id] === vanl && ca[id]) ? "ca " : "") + fmtTal(vanl) + " h per person, " +
+      avv.map(id => (pm[id] ? pm[id].namn : "?") + " " + (ca[id] ? "ca " : "") + fmtTal(tim[id]) + " h").join(", ");
+  }
   return ids.map(id => (pm[id] ? pm[id].namn : "?") + " " + (ca[id] ? "ca " : "") + fmtTal(tim[id]) + " h").join(", ");
 }
 function ataNamn(a, pm) { return namnLista((a.personer || []).map(id => pm[id] ? pm[id].namn : "?")); }
@@ -761,10 +786,13 @@ function ataCell(dag) {
 }
 function ataForklaring(dag, pm) {
   return (dag.ata || []).filter(a => ataTimmarTotalt(a)).map(a => {
-    const n = (a.personer || []).length;
-    const t = fmtTal(Number(String(a.timmar).replace(",", ".")));
-    const namn = (a.personer || []).map(id => pm[id] ? pm[id].namn : "?");
-    const vem = n > 2 ? n + " pers × " + t + " h" : namn.join(" + ") + " " + t + " h" + (n > 1 ? " vardera" : "");
+    const und = undantagLista(a), undId = und.map(x => x[0]);
+    const ovr = (a.personer || []).filter(id => !undId.includes(id));
+    const n = ovr.length;
+    const t = fmtTal(arbTim(a));
+    const namn = ovr.map(id => pm[id] ? pm[id].namn : "?");
+    let vem = !n ? "" : n > 2 ? n + " pers × " + t + " h" : namn.join(" + ") + " " + t + " h" + (n > 1 ? " vardera" : "");
+    if (und.length) vem = [vem, undantagText(a, pm)].filter(Boolean).join(" + ");
     return vem + (a.nr ? " (ÄTA " + a.nr + ")" : "");
   }).join("; ");
 }
@@ -802,7 +830,12 @@ function dagBlock(dag, inst) {
       mina.forEach(a => B.push({ k: "li", s: medPunkt(a.text), not: arbNot(a, p.id) }));
     } else if (ataPid.has(p.id) && p.arbetar !== false) {
       B.push({ k: "h", s: p.namn });
-      B.push({ k: "li", s: "Hela dagen ÄTA-arbete, se nedan." });
+      const egen = (dag.ata || []).some(a => (a.personer || []).includes(p.id) && undantagLista(a).some(x => x[0] === p.id));
+      if (egen) {
+        const t = (dag.ata || []).reduce((s, a) => s + ((a.personer || []).includes(p.id) ? arbTimFor(a, p.id) : 0), 0);
+        const ca = (dag.ata || []).some(a => (a.personer || []).includes(p.id) && a.ca);
+        B.push({ k: "li", s: "ÄTA-arbete, se nedan.", not: "(" + (ca ? "ca " : "") + fmtTal(t) + " " + (t === 1 ? "timme" : "timmar") + ")" });
+      } else B.push({ k: "li", s: "Hela dagen ÄTA-arbete, se nedan." });
     }
   });
 
@@ -843,7 +876,7 @@ function dagBlock(dag, inst) {
     B.push({ k: "h", s: "ÄTA" });
     ata.forEach(a => {
       const namn = ataNamn(a, pm);
-      B.push({ k: "li", fet: namn ? namn + ":" : "", s: medPunkt(a.text), not: ataNot(a) });
+      B.push({ k: "li", fet: namn ? namn + ":" : "", s: medPunkt(a.text), not: ataNot(a, pm) });
       if ((a.bilder || []).length) B.push({ k: "bilder", ids: a.bilder.slice(), etikett: a.nr ? "ÄTA " + String(a.nr).trim() : "ÄTA" });
     });
   }
@@ -953,6 +986,7 @@ function ataRader(dagar, inst, nrFilter) {
     const t = Number(String(a.timmar ?? "").replace(",", ".")) || 0;
     ut.push({ datum: d.datum, nr, personer: (a.personer || []).map(id => pm[id] ? pm[id].namn : "?"),
       text: (a.text || "").trim(), timmarPerPerson: t, antal: (a.personer || []).length, totalt: ataTimmarTotalt(a), ca: !!a.ca,
+      undantag: undantagText(a, pm), perPers: (a.personer || []).map(id => [pm[id] ? pm[id].namn : "?", arbTimFor(a, id)]),
       bilder: (a.bilder || []).slice() });
   }));
   return ut;
@@ -975,12 +1009,13 @@ function ataRapport(allaDagar, fran, till, inst, nrFilter) {
     const namnet = nr === "utan nr" ? "" : ataNamnFor(inst, nr);
     B.push({ k: "dag", s: (nr === "utan nr" ? "ÄTA utan nummer" : "ÄTA " + nr + (namnet ? " " + namnet : "")) + " – totalt " + (ca ? "ca " : "") + fmtTal(sum) + " h" });
     g.forEach(x => {
-      const tid = x.timmarPerPerson ? (x.ca ? "ca " : "") + fmtTal(x.timmarPerPerson) + " h" + (x.antal > 1 ? " × " + x.antal + " pers = " + fmtTal(x.totalt) + " h" : "") : "timmar saknas";
+      const tid = x.undantag ? (x.ca ? "ca " : "") + (x.timmarPerPerson ? fmtTal(x.timmarPerPerson) + " h per person, utom " : "") + x.undantag + " = " + fmtTal(x.totalt) + " h"
+        : x.timmarPerPerson ? (x.ca ? "ca " : "") + fmtTal(x.timmarPerPerson) + " h" + (x.antal > 1 ? " × " + x.antal + " pers = " + fmtTal(x.totalt) + " h" : "") : "timmar saknas";
       B.push({ k: "li", s: kortDatum(x.datum) + " · " + namnLista(x.personer) + ": " + medPunkt(x.text), not: "(" + tid + ")" });
       if (x.bilder.length) B.push({ k: "bilder", ids: x.bilder, etikett: (nr === "utan nr" ? "ÄTA" : "ÄTA " + nr) + ", " + kortDatum(x.datum) });
     });
     const per = {};
-    g.forEach(x => x.personer.forEach(p => per[p] = (per[p] || 0) + x.timmarPerPerson));
+    g.forEach(x => x.perPers.forEach(([p, h]) => per[p] = (per[p] || 0) + h));
     B.push({ k: "small", s: "Per person: " + Object.entries(per).map(([p, h]) => p + " " + fmtTal(h) + " h").join(", ") });
   });
   if (nrs.length > 1) B.push({ k: "h2", s: "Totalt alla ÄTA: " + (totalCa ? "ca " : "") + fmtTal(total) + " h" });
@@ -1098,7 +1133,7 @@ function tillTsv(rader) { return rader.map(r => r.map(c => String(c ?? "").repla
 function tabellFor(typ, rapport, allaDagar, fran, till, inst) {
   if (typ === "ata") {
     return [["Datum", "ÄTA-nr", "ÄTA-namn", "Personer", "Beskrivning", "Timmar per person", "Antal personer", "Timmar totalt", "Ungefärligt"]]
-      .concat(rapport.rader.map(x => [x.datum, x.nr, ataNamnFor(inst, x.nr), x.personer.join(", "), x.text, fmtTal(x.timmarPerPerson), x.antal, fmtTal(x.totalt), x.ca ? "ca" : ""]));
+      .concat(rapport.rader.map(x => [x.datum, x.nr, ataNamnFor(inst, x.nr), x.personer.join(", "), x.text, fmtTal(x.timmarPerPerson) + (x.undantag ? " (utom " + x.undantag + ")" : ""), x.antal, fmtTal(x.totalt), x.ca ? "ca" : ""]));
   }
   const t = rapport.block.find(b => b.k === "table");
   if (typ === "transport" || typ === "vecka") {
@@ -1969,14 +2004,14 @@ function uppdatera(spara = true) {
   document.querySelectorAll("#ata .summa").forEach(el => {
     const a = d.ata.find(x => x.id === el.dataset.id);
     if (!a) return;
-    const tot = ataTimmarTotalt(a);
-    el.textContent = tot ? "= " + (a.ca ? "ca " : "") + fmtTal(tot) + " timmar totalt" + (a.personer.length > 1 ? " (" + a.personer.length + " personer)" : "") : "";
+    const tot = ataTimmarTotalt(a), und = undantagText(a, personMap(inst));
+    el.textContent = tot ? "= " + (a.ca ? "ca " : "") + fmtTal(tot) + " timmar totalt" + (a.personer.length > 1 ? " (" + a.personer.length + " personer" + (und ? ", " + und : "") + ")" : "") : "";
   });
   document.querySelectorAll("#arbeten .summa").forEach(el => {
     const a = d.arbeten.find(x => x.id === el.dataset.id);
     if (!a) return;
-    const tot = arbTimmarTotalt(a);
-    el.textContent = tot ? "= " + (a.ca ? "ca " : "") + fmtTal(tot) + " timmar totalt" + (a.personer.length > 1 ? " (" + a.personer.length + " personer)" : "") : "";
+    const tot = arbTimmarTotalt(a), und = undantagText(a, personMap(inst));
+    el.textContent = tot ? "= " + (a.ca ? "ca " : "") + fmtTal(tot) + " timmar totalt" + (a.personer.length > 1 ? " (" + a.personer.length + " personer" + (und ? ", " + und : "") + ")" : "") : "";
   });
   if (spara) sparaDag(aktuell);
 }
@@ -2198,6 +2233,50 @@ function personChips(valda, onToggle) {
   return box;
 }
 
+// 1.2: ruta där en eller flera personer kan få andra timmar än övriga på posten
+function timPerRuta(a) {
+  const box = document.createElement("div"); box.className = "timPer";
+  const knapp = document.createElement("button"); knapp.type = "button"; knapp.className = "lankKnapp";
+  const lista = document.createElement("div"); lista.className = "timPerLista";
+  let oppen = undantagLista(a).length > 0 || Object.keys(a.timPer || {}).length > 0;
+  const stad = () => { if (a.timPer) { Object.keys(a.timPer).forEach(k => { if (String(a.timPer[k] ?? "").trim() === "") delete a.timPer[k]; }); if (!Object.keys(a.timPer).length) delete a.timPer; } };
+  const rita = () => {
+    const pm = personMap(inst);
+    knapp.textContent = !oppen ? "＋ Annan tid för någon" : undantagLista(a).length ? "Ta bort annan tid" : "Dölj";
+    lista.innerHTML = "";
+    lista.style.display = oppen ? "" : "none";
+    if (!oppen) return;
+    const pers = (a.personer || []).filter(id => pm[id]);
+    if (!pers.length) { lista.innerHTML = '<p class="tips">Välj personer först.</p>'; return; }
+    const tips = document.createElement("p"); tips.className = "tips"; tips.style.margin = "4px 0";
+    tips.textContent = "Fyll bara i för den som avviker. Tomt = samma som övriga.";
+    lista.appendChild(tips);
+    pers.forEach(id => {
+      const rad = document.createElement("div"); rad.className = "timPerRad";
+      const n = document.createElement("span"); n.textContent = pm[id].namn;
+      const i = document.createElement("input"); i.type = "text"; i.inputMode = "decimal";
+      i.placeholder = String(a.timmar ?? "").trim() ? String(a.timmar).trim() + " (som övriga)" : "timmar";
+      i.value = (a.timPer && a.timPer[id] != null) ? a.timPer[id] : "";
+      i.setAttribute("aria-label", "Timmar för " + pm[id].namn);
+      const fel = document.createElement("small"); fel.className = "timPerFel";
+      const kolla = () => { const bad = i.value.trim() !== "" && !timOk(i.value); i.classList.toggle("fel", bad); fel.textContent = bad ? "Skriv ett tal, t.ex. 2,5" : ""; };
+      i.oninput = () => { a.timPer = a.timPer || {}; a.timPer[id] = i.value; stad(); kolla(); knapp.textContent = undantagLista(a).length ? "Ta bort annan tid" : "Dölj"; uppdatera(); };
+      kolla();
+      rad.append(n, i, fel);
+      lista.appendChild(rad);
+    });
+  };
+  knapp.onclick = () => {
+    if (oppen && undantagLista(a).length) { const sp = a.timPer; delete a.timPer; oppen = false; rita(); uppdatera();
+      angra("Annan tid borttagen", () => { a.timPer = sp; oppen = true; rita(); uppdatera(); }); return; }
+    oppen = !oppen; if (!oppen) { delete a.timPer; uppdatera(); } rita();
+  };
+  box.append(knapp, lista);
+  box.uppdatera = rita;
+  rita();
+  return box;
+}
+
 // ---------- Arbeten ----------
 // Skeden/etapper: en lista per projekt, väljs i rullistan på varje arbete
 function skeden() { if (!Array.isArray(inst.skeden)) inst.skeden = []; return inst.skeden; }
@@ -2253,6 +2332,7 @@ function ritaArbeten() {
       a.personer = på ? [...a.personer, id] : a.personer.filter(y => y !== id);
       const ordning = inst.personer.map(p => p.id);
       a.personer.sort((p, q) => ordning.indexOf(p) - ordning.indexOf(q));
+      const tp = post.querySelector(".timPer"); if (tp && tp.uppdatera) tp.uppdatera();
       uppdatera();
     }));
     // Skede/etapp och timmar – som i ÄTA
@@ -2263,17 +2343,10 @@ function ritaArbeten() {
     rad.querySelector(".skedePlats").appendChild(skedeVal(a.skede || "", v => { a.skede = v; uppdatera(); }));
     const tim = rad.querySelector(".tim");
     tim.value = a.timmar ?? "";
-    tim.oninput = () => { a.timmar = tim.value; uppdatera(); };
+    tim.oninput = () => { a.timmar = tim.value; const tp = post.querySelector(".timPer"); if (tp && tp.uppdatera) tp.uppdatera(); uppdatera(); };
     post.appendChild(rad);
-    // Undantag: någon har andra timmar än övriga på det här arbetet
-    const und = Object.entries(a.timPer || {}).filter(([id]) => (a.personer || []).includes(id));
-    if (und.length) {
-      const pm = personMap(inst), u = document.createElement("p"); u.className = "tips";
-      u.textContent = "Andra timmar för: " + und.map(([id, t]) => (pm[id] ? pm[id].namn : "?") + " " + fmtTal(Number(String(t).replace(",", "."))) + " h").join(", ") + ". ";
-      const b = document.createElement("button"); b.className = "lankKnapp"; b.textContent = "Ta bort undantaget";
-      b.onclick = () => { delete a.timPer; ritaArbeten(); uppdatera(); };
-      u.appendChild(b); post.appendChild(u);
-    }
+    // 1.2: någon har andra timmar än övriga på det här arbetet
+    const tpA = timPerRuta(a); post.appendChild(tpA);
     const k = document.createElement("label"); k.className = "kryss";
     k.innerHTML = '<input type="checkbox"> Ungefärligt ("ca")';
     const cb = k.querySelector("input"); cb.checked = !!a.ca;
@@ -2446,6 +2519,7 @@ function ritaAta() {
       a.personer = på ? [...a.personer, id] : a.personer.filter(y => y !== id);
       const ordning = inst.personer.map(p => p.id);
       a.personer.sort((p, q) => ordning.indexOf(p) - ordning.indexOf(q));
+      const tp = post.querySelector(".timPer"); if (tp && tp.uppdatera) tp.uppdatera();
       uppdatera();
     }));
     const rad = document.createElement("div"); rad.className = "ataRad";
@@ -2454,11 +2528,12 @@ function ritaAta() {
       '<div><label>Timmar per person</label><input type="text" inputmode="decimal" class="tim"></div>';
     const tim = rad.querySelector(".tim");
     tim.value = a.timmar ?? "";
-    tim.oninput = () => { a.timmar = tim.value; uppdatera(); };
+    tim.oninput = () => { a.timmar = tim.value; const tp = post.querySelector(".timPer"); if (tp && tp.uppdatera) tp.uppdatera(); uppdatera(); };
     const val = ataVal(a.nr, v => { a.nr = v; uppdatera(); });
     val.dataset.id = a.id;
     rad.querySelector(".ataPlats").appendChild(val);
     post.appendChild(rad);
+    post.appendChild(timPerRuta(a));   // 1.2
     const k = document.createElement("label"); k.className = "kryss";
     k.innerHTML = '<input type="checkbox"> Ungefärligt ("ca")';
     const cb = k.querySelector("input"); cb.checked = !!a.ca;
@@ -2801,7 +2876,7 @@ let ovValt = null;   // "pid|datum"
 function personDag(d, pid) {
   const rader = [];
   (d.arbeten || []).forEach(a => { if ((a.personer || []).includes(pid) && arbTimFor(a, pid)) rader.push({ t: arbTimFor(a, pid), ca: a.ca, text: (a.text || "Arbete").trim(), extra: String(a.skede || "").trim() }); });
-  (d.ata || []).forEach(a => { const t = Number(String(a.timmar ?? "").replace(",", ".")); if ((a.personer || []).includes(pid) && t > 0) rader.push({ t, ca: a.ca, text: (a.text || "").trim(), extra: a.nr ? "ÄTA " + String(a.nr).trim() : "ÄTA" }); });
+  (d.ata || []).forEach(a => { const t = arbTimFor(a, pid); if ((a.personer || []).includes(pid) && t > 0) rader.push({ t, ca: a.ca, text: (a.text || "").trim(), extra: a.nr ? "ÄTA " + String(a.nr).trim() : "ÄTA" }); });
   if (rader.length) return { tim: rader.reduce((x, r) => x + r.t, 0), rader, ca: rader.some(r => r.ca) };
   // Inga timmar på arbete/ÄTA: använd dagens timmar om personen var på plats och arbetade
   const p = (inst.personer || []).find(x => x.id === pid);
